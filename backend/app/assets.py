@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import SessionLocal
 from app.models import WebhookAsset
+from app.security import fetchguard
 
 
 logger = logging.getLogger(__name__)
@@ -122,6 +123,22 @@ def _collect_urls(body_json: Any) -> list[tuple[str, str]]:
             # carriers, to avoid grabbing massive video URLs or other links.
             last_segment = path.rsplit(".", 1)[-1]
             if last_segment in ASSET_FIELDS and node.startswith(("http://", "https://")):
+                # The body is attacker-controlled -- /hooks is public. Drop
+                # anything obviously not a public asset URL before it ever
+                # becomes a row. This check does no DNS on purpose: this
+                # runs inside the webhook request, and a payload that could
+                # make us wait on a hostile resolver would be its own
+                # problem. Names get resolved and re-checked at fetch time.
+                try:
+                    fetchguard.check_syntax(node)
+                except fetchguard.BlockedURL as e:
+                    logger.warning(
+                        "asset url rejected at ingest (%s): %s — %s",
+                        e.reason,
+                        node[:200],
+                        e,
+                    )
+                    return
                 out.append((path, node))
 
     walk(body_json, "")
@@ -166,27 +183,53 @@ _RETRY_DELAYS_SEC = (5, 15, 45)
 
 async def _fetch_to_disk(asset: WebhookAsset) -> tuple[Path, str | None, int, bytes]:
     """Single GET + stream-to-disk attempt. Raises _TransientError on
-    404/403, RuntimeError on anything else >=400."""
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-        async with client.stream("GET", asset.source_url) as res:
-            if res.status_code in (403, 404):
-                raise _TransientError(f"upstream {res.status_code}")
-            if res.status_code >= 400:
-                raise RuntimeError(f"upstream {res.status_code}")
-            upstream_ct = res.headers.get("content-type")
-            ASSET_ROOT.mkdir(parents=True, exist_ok=True)
-            path = ASSET_ROOT / f"{asset.id}{_ext_for(upstream_ct, asset.source_url)}"
-            size = 0
-            first_bytes = b""
-            with path.open("wb") as f:
-                async for chunk in res.aiter_bytes(64 * 1024):
-                    size += len(chunk)
-                    if size > MAX_BYTES:
-                        raise RuntimeError(f"asset exceeds {MAX_BYTES} bytes")
-                    if len(first_bytes) < 16:
-                        first_bytes += chunk[: 16 - len(first_bytes)]
-                    f.write(chunk)
-            return path, upstream_ct, size, first_bytes
+    404/403, RuntimeError on anything else >=400, and
+    ``fetchguard.BlockedURL`` if the URL -- or any redirect it leads to
+    -- points somewhere this host should not be asked to reach.
+
+    Redirects are followed by hand rather than by httpx. ``follow_redirects
+    =True`` checks the first URL and then goes wherever it is sent, so a
+    permitted host answering ``302 Location: http://169.254.169.254/`` gets
+    the fetch it wanted. Each hop has to clear the guard on its own.
+    """
+    url = asset.source_url
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+        for hop in range(fetchguard.MAX_REDIRECTS + 1):
+            await fetchguard.resolve_and_check(url)
+            async with client.stream("GET", url) as res:
+                if res.is_redirect:
+                    location = res.headers.get("location")
+                    if not location:
+                        raise RuntimeError(
+                            f"upstream {res.status_code} with no Location header"
+                        )
+                    # Relative targets are legal; resolve against the URL
+                    # we actually asked for, then re-check from the top.
+                    url = str(res.url.join(location))
+                    logger.info(
+                        "asset %s redirected (hop %d) to %s",
+                        asset.id, hop + 1, url[:200],
+                    )
+                    continue
+                if res.status_code in (403, 404):
+                    raise _TransientError(f"upstream {res.status_code}")
+                if res.status_code >= 400:
+                    raise RuntimeError(f"upstream {res.status_code}")
+                upstream_ct = res.headers.get("content-type")
+                ASSET_ROOT.mkdir(parents=True, exist_ok=True)
+                path = ASSET_ROOT / f"{asset.id}{_ext_for(upstream_ct, asset.source_url)}"
+                size = 0
+                first_bytes = b""
+                with path.open("wb") as f:
+                    async for chunk in res.aiter_bytes(64 * 1024):
+                        size += len(chunk)
+                        if size > MAX_BYTES:
+                            raise RuntimeError(f"asset exceeds {MAX_BYTES} bytes")
+                        if len(first_bytes) < 16:
+                            first_bytes += chunk[: 16 - len(first_bytes)]
+                        f.write(chunk)
+                return path, upstream_ct, size, first_bytes
+    raise RuntimeError(f"more than {fetchguard.MAX_REDIRECTS} redirects")
 
 
 async def _download_one(asset_id: UUID) -> None:
