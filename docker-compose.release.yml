@@ -85,6 +85,12 @@ services:
       # new releases. See backend/app/updates.py.
       UPDATE_CHANNEL: ${UPDATE_CHANNEL:-beta}
       GEOIP_PROVIDER: ${GEOIP_PROVIDER:-ip-api}
+      # Whether a webhook needs a valid signature to trigger a flow, and
+      # an optional hostname allow-list for the images webhook bodies
+      # point at. See backend/app/security/{webhook_policy,fetchguard}.py
+      # and the notes in .env.example.
+      VFUSION_WEBHOOK_SIGNATURE_POLICY: ${VFUSION_WEBHOOK_SIGNATURE_POLICY:-auto}
+      VFUSION_ASSET_HOST_ALLOWLIST: ${VFUSION_ASSET_HOST_ALLOWLIST:-}
       MQTT_INGEST_ENABLED: ${MQTT_INGEST_ENABLED:-}
       MQTT_HOST: ${MQTT_HOST:-mqtt-broker}
       MQTT_PORT: ${MQTT_PORT:-1883}

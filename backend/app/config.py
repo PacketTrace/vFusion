@@ -6,7 +6,13 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+asyncpg://verkada:verkada@postgres:5432/vfusion"
     redis_url: str = "redis://redis:6379/0"
-    secret_key: str = "dev-secret-change-me"
+    # Empty means "generate and persist one on first boot" — see
+    # app/security/keys.py, which also treats the old "dev-secret-change-me"
+    # / "change-me-in-prod" defaults as unset. The literal default is gone
+    # because it was a published signing key sitting in a public repo: inert
+    # since keys.py landed, but every scanner that reads this file flags it,
+    # and arguing with them is more expensive than deleting it.
+    secret_key: str = ""
     fernet_key: str = ""
     cors_origins: str = "http://localhost:5173"
     # Set by named-tunnel deploys (Cloudflare Tunnel with a custom domain).

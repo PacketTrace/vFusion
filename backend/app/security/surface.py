@@ -42,12 +42,20 @@ SURFACE_NOTES: dict[str, dict[str, object]] = {
     "/hooks": {
         "label": "Webhook ingress",
         "plain": (
-            "Where Verkada POSTs events. Every request carries a signature "
-            "that is checked before anything is read or stored."
+            "Where Verkada POSTs events. Every request is recorded, and "
+            "its signature decides whether it may trigger a flow."
         ),
         "who": "Verkada Command",
         "required": True,
-        "note": None,
+        "note": (
+            "This used to say the signature was checked before anything was "
+            "read or stored. It was not: the result was shown in the Webhook "
+            "Explorer and never acted on, so a configured signing secret "
+            "stopped nothing. It is enforced now — see "
+            "VFUSION_WEBHOOK_SIGNATURE_POLICY. Events that fail are still "
+            "recorded, so refused traffic stays visible; they just cannot "
+            "start a flow."
+        ),
     },
     "/api/auth": {
         "label": "Sign in",

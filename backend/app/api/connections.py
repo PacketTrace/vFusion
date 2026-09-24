@@ -20,6 +20,7 @@ from app.connectors.verkada.sync import (
 from app.connectors import chat
 from app.crypto import encrypt_secret, decrypt_secret
 from app.db import get_session
+from app.security import webhook_policy
 from app.models import (
     Connection,
     VerkadaCamera,
@@ -812,6 +813,7 @@ async def create_connection(
     session.add(conn)
     await session.commit()
     await session.refresh(conn)
+    webhook_policy.invalidate_cache()
     return await _build_out(session, conn)
 
 
@@ -837,6 +839,7 @@ async def update_connection(
         # Drop keys whose new value is an empty string — let the user clear a field.
         merged = {k: v for k, v in merged.items() if v not in ("", None)}
         conn.encrypted_secret = encrypt_secret(merged)
+        webhook_policy.invalidate_cache()
         # Refresh derived state.
         ext = _external_id_for(conn.type, merged)
         if ext:
@@ -856,4 +859,7 @@ async def delete_connection(
         raise HTTPException(status_code=404, detail="not found")
     await session.delete(conn)
     await session.commit()
+    # Deleting the last connection that had a signing secret flips the
+    # "auto" policy back to not-enforcing; don't wait out the cache TTL.
+    webhook_policy.invalidate_cache()
     return {"ok": True}

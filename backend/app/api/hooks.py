@@ -1,4 +1,5 @@
 import json
+import logging
 import uuid
 from typing import Any
 
@@ -15,7 +16,10 @@ from app.crypto import decrypt_secret, encrypt_secret
 from app.db import get_session
 from app.engine.triggers import matches as trigger_matches
 from app.models import Connection, Flow, Run, WebhookEvent
+from app.security import webhook_policy
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["hooks"])
 
@@ -193,14 +197,33 @@ async def _record(
     session.add(event)
     await session.flush()  # need event.id before enqueuing runs
 
-    triggered = await _enqueue_matching_flows(
-        request, session, event, body_json, family, notification_type
-    )
+    # The signature is only worth computing if it can stop something.
+    # Until this check existed, signature_status was written to the row
+    # above and never read again, so a configured signing secret bought
+    # nothing at all. See app/security/webhook_policy.py.
+    decision = await webhook_policy.decide(session, signature_status)
+    if decision.allow:
+        triggered = await _enqueue_matching_flows(
+            request, session, event, body_json, family, notification_type
+        )
+    else:
+        triggered = 0
+        logger.warning(
+            "webhook %s (%s/%s) %s — %s",
+            event.id, family, notification_type or "-",
+            decision.detail, f"policy={decision.policy}",
+        )
 
     # Record any image / vehicle_image URLs so we can grab them before
     # their signed tokens expire. The actual download fires after the
     # response goes out.
-    if isinstance(body_json, dict):
+    #
+    # Gated on the same decision: a webhook we refused to act on should
+    # not make this host issue outbound requests on its behalf either.
+    # fetchguard already keeps those requests off the local network, but
+    # an event that failed verification has no claim on our egress at
+    # all. When nothing is being enforced this is the old behaviour.
+    if isinstance(body_json, dict) and decision.allow:
         await queue_event_assets(session, event.id, body_json)
         background_tasks.add_task(download_pending_for_event, event.id)
 

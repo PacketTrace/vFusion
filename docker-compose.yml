@@ -49,6 +49,18 @@ services:
       # process environment, and compose only used .env for its own
       # substitutions.
       GEOIP_PROVIDER: ${GEOIP_PROVIDER:-ip-api}
+      # "auto" (default), "required" or "off" — whether a webhook needs a
+      # valid signature before it may trigger a flow. See
+      # backend/app/security/webhook_policy.py. Same trap as
+      # GEOIP_PROVIDER above: documenting it in .env.example does nothing
+      # unless it is passed through here.
+      VFUSION_WEBHOOK_SIGNATURE_POLICY: ${VFUSION_WEBHOOK_SIGNATURE_POLICY:-auto}
+      # Optional hostname allow-list for fetching the images embedded in
+      # webhook bodies. Private/loopback/link-local targets are refused
+      # regardless; this narrows it further. See
+      # backend/app/security/fetchguard.py. Only the backend fetches
+      # these — the worker just deletes them on a cron.
+      VFUSION_ASSET_HOST_ALLOWLIST: ${VFUSION_ASSET_HOST_ALLOWLIST:-}
       # Force UTF-8 everywhere. python:3.x slim images default to the
       # C/POSIX locale, which makes locale.getpreferredencoding()
       # return 'ANSI_X3.4-1968' (ASCII). Any library that emits a
