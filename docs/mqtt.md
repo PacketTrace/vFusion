@@ -39,6 +39,23 @@ One row per object: its path, how long it stayed, and a replay beside the footag
 
 ![MQTT, history](images/mqtt-history.png)
 
+## Letting something else read the stream
+
+vFusion is not the only thing that can use live positions: a floor-plan viewer, a home-automation bridge, a script. Give each one its own **reader** account rather than the cameras' credentials, which vFusion generates and never shows.
+
+In `.env`:
+
+```
+MQTT_READERS=floorplan:a-long-random-password
+```
+
+Several are separated by commas. Names are letters, digits, `.`, `_` and `-`; a password cannot contain a comma or a space. Then `docker compose up -d backend` and `docker compose restart mqtt-broker`: the backend writes the accounts at its start, and mosquitto reads them only at its own. Cameras reconnect by themselves within a minute or so.
+
+- A reader can subscribe to `/occupancy_trend/tracks` and do nothing else. It cannot publish, so it cannot feed made-up boxes to vFusion or to another reader. The broker's access list (`mqtt/acl`, generated) is what enforces that.
+- Readers survive a password rotation in the Server tab: rotating changes the cameras' account, not theirs.
+- The broker publishes no plain MQTT port on the host. A reader on the same machine joins vFusion's compose network (`vfusion_default`, as an external network in its own compose file) and connects to `mqtt://mqtt-broker:1883`. One elsewhere on the network connects the way a camera does: MQTT over WebSocket Secure on port 443, trusting `mqtt/certs/root_ca.pem`.
+- Removing a reader from `MQTT_READERS` and restarting both containers removes its access.
+
 ## What a broker has to do
 
 Reverse-engineered from packet captures and confirmed against Verkada's setup guide. None of it is discoverable from the API.
@@ -54,6 +71,6 @@ Reverse-engineered from packet captures and confirmed against Verkada's setup gu
 ## How it is built
 
 - `mqtt/mosquitto.conf` and `mqtt/nginx.conf` — the broker and the TLS/WSS terminator on port 443.
-- `backend/app/mqtt/provision.py` — certificates and credentials generated in-process, so nobody runs openssl by hand.
+- `backend/app/mqtt/provision.py` — certificates, credentials, reader accounts and the broker's access list generated in-process, so nobody runs openssl or mosquitto_passwd by hand.
 - `backend/app/mqtt/ingest.py` — subscribes to the firehose and keeps live state in memory; tracks expire on a timer because there is no "object left" message.
 - `backend/app/mqtt/history.py` — tracks, not messages, appended to a file on the assets volume.

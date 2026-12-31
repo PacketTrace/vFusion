@@ -24,6 +24,7 @@ from app.api import live as live_api
 from app.api import updates as updates_api
 from app.live import hls as live_hls
 from app.mqtt import ingest as mqtt_ingest
+from app.mqtt import provision as mqtt_provision
 from app.rtsp import pump as rtsp_pump
 from app.rtsp import settings as rtsp_settings
 from app.api import (
@@ -105,6 +106,14 @@ async def lifespan(app: FastAPI):
     # Object-position ingest. Opt-in, and deliberately non-fatal: a broker
     # that is down must not stop the rest of the app from booting, so the
     # loop retries in the background and reports itself via /api/mqtt/status.
+    # Before the subscriber starts: the broker's password file and access
+    # list, including any reader accounts from MQTT_READERS. Also what
+    # gives an install from before access lists existed its first one.
+    try:
+        if mqtt_provision.MQTT_DIR.is_dir():
+            mqtt_provision.sync_broker_files()
+    except OSError as e:
+        logging.getLogger(__name__).warning("could not write the broker's account files: %s", e)
     if mqtt_ingest.enabled():
         mqtt_ingest.ingest.start()
     # The virtual camera, if it was left on. A Command Connector that was

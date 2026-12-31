@@ -22,7 +22,9 @@ import base64
 import hashlib
 import ipaddress
 import logging
+import hmac
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -44,6 +46,20 @@ CREDS_PATH = MQTT_DIR / "credentials.enc"
 # Not a secret, and needed by the UI to prefill the camera form.
 HOST_PATH = MQTT_DIR / "broker-host.txt"
 CA_PATH = CERT_DIR / "root_ca.pem"
+# Who may do what on the broker. Generated, like the password file.
+ACL_PATH = MQTT_DIR / "acl"
+
+# The one topic cameras publish to, and so the one a reader may read.
+TRACKS_TOPIC = "/occupancy_trend/tracks"
+
+# Other things on the operator's network that may read the stream:
+#   MQTT_READERS=name:password[,name:password...]
+# Set in .env rather than through the UI because the consumer needs the
+# same password in *its* configuration, so the operator already has to
+# hold it somewhere; generating it here and showing it once would only
+# add a copy step.
+READERS_ENV = "MQTT_READERS"
+_READER_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 CERT_YEARS = 10
 
@@ -157,23 +173,133 @@ def mosquitto_hash(password: str) -> str:
     )
 
 
-def write_password_file(username: str, password: str) -> None:
-    """Write the broker password file in mosquitto's own hash format.
+def _hash_matches(password: str, hashed: str) -> bool:
+    """Whether a line from the password file is this password's hash."""
+    parts = hashed.split("$")
+    if len(parts) != 5 or parts[0] != "" or parts[1] != "7":
+        return False
+    try:
+        iterations = int(parts[2])
+        salt = base64.b64decode(parts[3])
+        want = base64.b64decode(parts[4])
+    except ValueError:
+        return False
+    if iterations < 1:
+        return False
+    got = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, iterations, len(want) or 64)
+    return hmac.compare_digest(got, want)
 
-    No verification step is needed here: the vFusion backend authenticates
-    against this same broker with these same credentials, so if the hash
-    were malformed the ingest connection fails immediately and says so on
-    the status endpoint.
+
+def readers() -> dict[str, str]:
+    """Reader accounts from MQTT_READERS, as {name: password}.
+
+    Malformed entries are skipped with a warning rather than raised: this
+    runs at startup, and a typo in an optional setting must not stop the
+    app from booting.
     """
+    out: dict[str, str] = {}
+    for entry in re.split(r"[,\s]+", os.environ.get(READERS_ENV, "").strip()):
+        if not entry:
+            continue
+        name, sep, password = entry.partition(":")
+        if not sep or not password or not _READER_NAME.match(name):
+            logger.warning(
+                "%s: ignoring an entry that is not name:password (name: letters, digits, . _ -)",
+                READERS_ENV,
+            )
+            continue
+        out[name] = password
+    return out
+
+
+def _write_public(path: Path, text: str) -> bool:
+    """Write a file mosquitto has to read. Returns whether it changed.
+
+    0644, not 0600. These files are written by the backend (root) and read
+    by mosquitto, which drops to uid 1883 -- a root-owned 0600 file is
+    unreadable to it, so the broker exits at startup, and a container
+    that exited has no DNS entry, so the failure surfaces as the broker
+    hostname "not resolving". The password file holds PBKDF2-SHA512 hashes
+    rather than secrets; mosquitto's own objection is to world-*writable*
+    files.
+    """
+    try:
+        if path.read_text() == text:
+            return False
+    except (FileNotFoundError, IsADirectoryError):
+        pass
     MQTT_DIR.mkdir(parents=True, exist_ok=True)
-    PASSWD_PATH.write_text(f"{username}:{mosquitto_hash(password)}\n")
-    # 0644, not 0600. This file is written by the backend (root) and read
-    # by mosquitto, which drops to uid 1883 -- a root-owned 0600 file is
-    # unreadable to it, so the broker exits at startup, and a container
-    # that exited has no DNS entry, so the failure surfaces as the broker
-    # hostname "not resolving". It holds a PBKDF2-SHA512 hash rather than
-    # a secret; mosquitto's own objection is to world-*writable* files.
-    os.chmod(PASSWD_PATH, 0o644)
+    path.write_text(text)
+    os.chmod(path, 0o644)
+    return True
+
+
+def sync_broker_files() -> dict[str, object]:
+    """Bring the broker's password file and access list in step with what
+    is configured: the camera account from setup, plus any readers.
+
+    Safe to call at every boot and under a running broker. Mosquitto reads
+    both files only at startup, so the one thing that must never happen is
+    a line changing for an account whose password did not: an existing
+    hash that still matches its password is kept byte for byte, and a file
+    that would come out identical is not rewritten at all. A changed file
+    takes effect at the broker's next restart; the return value says
+    whether one is needed.
+
+    The access list is what makes a reader a reader. Without it every
+    account on the broker could publish to the tracks topic, and anything
+    consuming the stream would believe boxes that no camera sent.
+    """
+    creds = load_credentials()
+    extra = readers()
+    if creds and creds["username"] in extra:
+        logger.warning(
+            "%s: %r is the camera account's own name; that reader is ignored",
+            READERS_ENV, creds["username"],
+        )
+        del extra[creds["username"]]
+
+    passwd_changed = False
+    # No camera account yet means setup has not run. Leave the password
+    # file alone: the broker cannot start without one, which is correct --
+    # there is nothing for it to serve.
+    if creds:
+        current: dict[str, str] = {}
+        try:
+            for line in PASSWD_PATH.read_text().splitlines():
+                user, sep, hashed = line.partition(":")
+                if sep:
+                    current[user] = hashed
+        except (FileNotFoundError, IsADirectoryError):
+            pass
+        wanted = {creds["username"]: creds["password"], **extra}
+        lines = []
+        for user, password in wanted.items():
+            kept = current.get(user, "")
+            lines.append(
+                f"{user}:{kept if _hash_matches(password, kept) else mosquitto_hash(password)}"
+            )
+        passwd_changed = _write_public(PASSWD_PATH, "\n".join(lines) + "\n")
+
+    acl = [
+        "# Written by vFusion. Edits are overwritten at the next start.",
+        "# Accounts not listed here can log in but can do nothing.",
+    ]
+    if creds:
+        acl += ["", "# Cameras, and vFusion's own subscriber.", f"user {creds['username']}", "topic readwrite #"]
+    for name in extra:
+        acl += ["", f"# Reader ({READERS_ENV}).", f"user {name}", f"topic read {TRACKS_TOPIC}"]
+    acl_changed = _write_public(ACL_PATH, "\n".join(acl) + "\n")
+
+    if passwd_changed or acl_changed:
+        logger.info(
+            "broker accounts changed (readers: %s); restart mqtt-broker for it to take effect",
+            ", ".join(extra) or "none",
+        )
+    return {
+        "readers": sorted(extra),
+        "restart_needed": passwd_changed or acl_changed,
+    }
 
 
 def save_credentials(username: str, password: str) -> None:
@@ -288,5 +414,6 @@ def state() -> dict[str, object]:
         "credentials_present": creds is not None,
         "broker_host": broker_host(),
         "username": creds["username"] if creds else None,
+        "readers": sorted(readers()),
         "cert_dir": str(CERT_DIR),
     }

@@ -572,8 +572,8 @@ async def setup(body: SetupRequest) -> dict[str, Any]:
             # changes: mosquitto reads it once at startup, so rewriting it
             # under a running broker locks out the very credentials this
             # process is about to use.
-            provision.write_password_file(username, password)
             provision.save_credentials(username, password)
+            provision.sync_broker_files()
     except OSError as e:
         raise HTTPException(
             status_code=500,
@@ -637,6 +637,9 @@ async def reset() -> dict[str, Any]:
     every camera has to be re-pushed anyway.
     """
     removed = provision.clear()
+    # The access list is not removed with the rest: the broker will not
+    # start without one. It is rewritten with nobody in it.
+    provision.sync_broker_files()
     await ingest.restart()
     return {
         "removed": removed,
