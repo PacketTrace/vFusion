@@ -62,9 +62,6 @@ services:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
       MQTT_INGEST_ENABLED: ${MQTT_INGEST_ENABLED:-}
-      # Other things allowed to read the object-position stream:
-      # name:password[,name:password]. See docs/mqtt.md.
-      MQTT_READERS: ${MQTT_READERS:-}
       MQTT_HOST: ${MQTT_HOST:-mqtt-broker}
       MQTT_PORT: ${MQTT_PORT:-1883}
       MQTT_USERNAME: ${MQTT_USERNAME:-}
@@ -203,11 +200,8 @@ services:
     profiles: ["mqtt"]
     restart: unless-stopped
     volumes:
-      # The whole directory, not the files one by one: the backend
-      # generates passwd and acl in it, and a single-file mount of a file
-      # that does not exist yet makes docker create a directory in its
-      # place, which mosquitto then cannot read.
-      - ./mqtt:/mosquitto/config:ro
+      - ./mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mqtt/passwd:/mosquitto/config/passwd:ro
     networks: [default]
 
   mqtt-tls:
