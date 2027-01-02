@@ -1,0 +1,44 @@
+{
+  "org_id": "00000000-0000-0000-0000-000000000001",
+  "webhook_type": "notification",
+  "created_at": 1700001401,
+  "webhook_id": "10000000-0000-0000-0000-000000000020",
+  "data": {
+    "event_id": "20000000-0000-0000-0000-000000000020",
+    "device_id": null,
+    "created": 1700001400,
+    "notification_type": "scenario_released",
+    "device_type": null,
+    "door_id": null,
+    "direction": null,
+    "input_value": null,
+    "aux_info": null,
+    "area_info": null,
+    "user_info": {
+      "name": "Jordan Sample",
+      "email": "jordan@example.com",
+      "phone": "5555550100",
+      "user_id": "70000000-0000-0000-0000-000000000002",
+      "last_name": "Sample",
+      "first_name": "Jordan"
+    },
+    "lockdown_info": null,
+    "scenario_info": {
+      "scenario_id": "a0000000-0000-0000-0000-000000000001",
+      "scenario_name": "Building Lockdown",
+      "scenario_type": "lockdown",
+      "message": "",
+      "sites": [
+        {
+          "name": "HQ",
+          "site_id": "60000000-0000-0000-0000-000000000001"
+        },
+        {
+          "name": "Warehouse",
+          "site_id": "60000000-0000-0000-0000-000000000002"
+        }
+      ]
+    },
+    "door_info": null
+  }
+}

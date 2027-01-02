@@ -1,0 +1,34 @@
+{
+  "org_id": "00000000-0000-0000-0000-000000000001",
+  "webhook_type": "notification",
+  "created_at": 1700001201,
+  "webhook_id": "10000000-0000-0000-0000-000000000018",
+  "data": {
+    "event_id": "20000000-0000-0000-0000-000000000018",
+    "device_id": "50000000-0000-0000-0000-000000000001",
+    "created": 1700001200,
+    "notification_type": "door_acu_tamper",
+    "device_type": "access_control",
+    "door_id": null,
+    "direction": null,
+    "input_value": null,
+    "aux_info": null,
+    "area_info": null,
+    "user_info": null,
+    "lockdown_info": null,
+    "scenario_info": null,
+    "door_info": {
+      "acu_name": "Main ACU",
+      "acu_id": "50000000-0000-0000-0000-000000000001",
+      "name": "Main ACU",
+      "door_id": null,
+      "site": {
+        "name": "HQ",
+        "site_id": "60000000-0000-0000-0000-000000000001"
+      },
+      "api_control_enabled": null,
+      "camera_info": null,
+      "timezone": null
+    }
+  }
+}

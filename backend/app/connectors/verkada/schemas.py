@@ -16,6 +16,7 @@ further splits by ``data.notification_type``. We group these into seven families
 
     1. camera     — camera AI events (motion, POI, LPR-of-interest, tamper, etc.)
     2. access     — door / ACU events (door_opened, BLE unlock, NFC scan, etc.)
+                     and Access scenarios being activated or released
     3. lpr        — raw LPR detections (webhook_type=lpr, no notification_type)
     4. sensor     — environmental sensor alerts (webhook_type=sensor_alert)
     5. intercom   — intercom call/missed-call events
@@ -99,6 +100,30 @@ ACCESS_EVENT_TYPES: frozenset[str] = frozenset(
         # carries the entered code as a string; treat it as a secret
         # (real captures contain live door PINs).
         "door_code_entered_accepted",
+        # Request to exit — the button or sensor on the inside of the
+        # door let someone out. Same shape as door_opened; user_info is
+        # null, because nobody presents a credential to leave.
+        "door_press_to_exit_accepted",
+        # A door schedule flipped the door's state. The payload names
+        # the door and nothing else: not the schedule, not the new state.
+        "door_schedule_toggle",
+        # Wireless lock battery warning. device_id is the lock itself
+        # (it equals door_id), not the controller in door_info.acu_id.
+        "door_low_battery",
+        # Controller-level events — the reconnect twin of
+        # door_acu_offline, and the tamper switch. There is no door:
+        # door_id is null, device_id is the ACU, and door_info carries
+        # the ACU's own name in both ``name`` and ``acu_name``.
+        # door_acu_online can arrive a minute or two after ``created``.
+        "door_acu_online",
+        "door_acu_tamper",
+        # An Access scenario (a lockdown, say) was started or ended.
+        # Site-level rather than door-level: device_id, device_type and
+        # door_info are all null. user_info is who did it; scenario_info
+        # carries the scenario's id, name, type and the sites it covers.
+        # The per-door consequence arrives separately as door_lockdown.
+        "scenario_activated",
+        "scenario_released",
     }
 )
 
@@ -152,10 +177,12 @@ class DoorInfo(BaseModel):
 
 class AccessEventData(BaseModel):
     event_id: str
-    device_id: str
+    # device_id and device_type are null on scenario_activated /
+    # scenario_released: a scenario belongs to sites, not to a device.
+    device_id: str | None = None
     created: int
     notification_type: str
-    device_type: Literal["access_control"]
+    device_type: Literal["access_control"] | None = None
     door_id: str | None = None
     direction: str | None = None
     input_value: Any | None = None
@@ -365,6 +392,7 @@ NOTIFICATION_TYPE_META: dict[str, tuple[str, str, str]] = {
     "door_face_presented_accepted": ("Face accepted", "Face authentication succeeded.", "Entry"),
     "door_lp_presented_accepted": ("Plate accepted", "A license plate credential was granted.", "Entry"),
     "door_remote_unlock_accepted": ("Remote unlock accepted", "Someone unlocked the door from Command or the API.", "Entry"),
+    "door_press_to_exit_accepted": ("Request to exit", "Someone left using the exit button or sensor inside the door.", "Entry"),
     # ---- access: it didn't ----
     "door_keycard_entered_rejected": ("Badge rejected", "A keycard was presented and denied.", "Denied"),
     "door_code_entered_rejected": ("Keypad code rejected", "A PIN was entered and denied.", "Denied"),
@@ -383,9 +411,16 @@ NOTIFICATION_TYPE_META: dict[str, tuple[str, str, str]] = {
     "door_lockdown": ("Lockdown applied", "An Access scenario locked this door.", "Door state"),
     "door_lockdown_debounced": ("Lockdown (repeat suppressed)", "A duplicate lockdown event Verkada collapsed.", "Door state"),
     "door_schedule_override_removed": ("Schedule override cleared", "A manual override of the door schedule ended.", "Door state"),
+    "door_schedule_toggle": ("Door schedule switched", "A door schedule started or ended and changed the door's state.", "Door state"),
     "door_auxoutput_activated": ("Aux output on", "An auxiliary output on the controller switched on.", "Hardware"),
     "door_auxoutput_deactivated": ("Aux output off", "An auxiliary output on the controller switched off.", "Hardware"),
     "door_acu_offline": ("Controller offline", "The access control unit lost connection.", "Hardware"),
+    "door_acu_online": ("Controller online", "The access control unit reconnected.", "Hardware"),
+    "door_acu_tamper": ("Controller tampered with", "The access control unit's tamper switch tripped.", "Hardware"),
+    "door_low_battery": ("Lock battery low", "A wireless lock's battery is running low.", "Hardware"),
+    # ---- access: scenarios (site-wide, no door) ----
+    "scenario_activated": ("Scenario activated", "Someone started an Access scenario, such as a lockdown.", "Scenarios"),
+    "scenario_released": ("Scenario released", "Someone ended an Access scenario.", "Scenarios"),
     # ---- intercom ----
     "intercom_call_triggered": ("Someone rang the intercom", "A visitor pressed the call button.", "Calls"),
     "intercom_missed_call": ("Intercom call missed", "Nobody answered the intercom.", "Calls"),

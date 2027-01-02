@@ -50,6 +50,13 @@ Use `classify(envelope)` to bucket. The `TAXONOMY` dict is exposed to the fronte
 | `door_locked.json`                        | access   | Door lock-state transition: locked                     |
 | `door_closed.json`                        | access   | Door position transition: closed                       |
 | `door_code_entered_accepted.json`         | access   | Keypad code accepted — `input_value` holds the code (redact real captures) |
+| `door_press_to_exit_accepted.json`        | access   | Request to exit — no `user_info`, nobody badges to leave |
+| `door_schedule_toggle.json`               | access   | A door schedule flipped the door's state               |
+| `door_low_battery.json`                   | access   | Wireless lock battery warning — `device_id` is the lock |
+| `door_acu_online.json`                    | access   | Controller reconnected — no door, `device_id` is the ACU |
+| `door_acu_tamper.json`                    | access   | Controller tamper switch — same ACU-only shape         |
+| `scenario_activated.json`                 | access   | Access scenario started — no device or door; `user_info` + `scenario_info` |
+| `scenario_released.json`                  | access   | Access scenario ended — same shape                     |
 
 These double as test fixtures: load any file, feed it to `Envelope.model_validate(json.load(...))`, and run `classify()` to confirm bucketing.
 
